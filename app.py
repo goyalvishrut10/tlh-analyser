@@ -23,6 +23,7 @@ from ui.transactions_view import render_transactions_view
 from ui.tax_report_view import render_tax_report_view
 from ui.harvest_view import render_harvest_view
 from ui.avg_price_view import render_avg_price_view
+from ui.examples_view import render_examples_view
 
 # --- Page Config ---
 st.set_page_config(
@@ -192,12 +193,13 @@ if file_configs:
     st.sidebar.info(f"**Total:** {n_txns} transactions — {', '.join(parts)}")
 
     # --- Tab Navigation ---
-    tab1, tab2, tab3, tab4, tab5 = st.tabs([
+    tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
         "🏠 Overview",
         "📋 Transactions",
         "📊 Tax Report",
         "🌾 Tax Harvesting",
         "⚖️ Avg Price Gap",
+        "💡 Examples & Scenarios",
     ])
 
     with tab1:
@@ -214,6 +216,9 @@ if file_configs:
 
     with tab5:
         render_avg_price_view(engine, transactions_df)
+
+    with tab6:
+        render_examples_view()
 
 else:
     # Landing page
@@ -263,3 +268,7 @@ else:
 
     👈 **Upload your files in the sidebar to get started.**
     """)
+
+    # Show examples tab even without data
+    st.markdown("---")
+    render_examples_view()

@@ -1,7 +1,13 @@
 from enum import Enum
 
 
+class AssetType(Enum):
+    MUTUAL_FUND = "mutual_fund"
+    STOCK = "stock"
+
+
 class TransactionType(Enum):
+    # Mutual fund types
     PURCHASE = "Purchase"
     SIP = "Systematic Investment"
     REDEMPTION = "Redemption"
@@ -14,11 +20,21 @@ class TransactionType(Enum):
     STP_OUT = "STP Out"
     STAMP_DUTY = "Stamp Duty"
     STT = "STT"
+
+    # Stock types
+    STOCK_BUY = "Stock Buy"
+    STOCK_SELL = "Stock Sell"
+    STOCK_BONUS = "Stock Bonus"
+    STOCK_SPLIT = "Stock Split"
+    STOCK_IPO = "Stock IPO"
+    STOCK_RIGHTS = "Stock Rights"
+    STOCK_DIVIDEND = "Stock Dividend"
+
     UNKNOWN = "Unknown"
 
     @classmethod
     def classify(cls, description: str) -> "TransactionType":
-        """Classify a CAMS transaction description into a TransactionType."""
+        """Classify a CAMS/KFin transaction description into a TransactionType."""
         desc = description.upper().strip()
 
         if "REDEMPTION" in desc or "RED" in desc.split():
@@ -50,6 +66,28 @@ class TransactionType(Enum):
 
         return cls.UNKNOWN
 
+    @classmethod
+    def classify_stock(cls, trade_type: str) -> "TransactionType":
+        """Classify a stock trade type (from broker tradebook)."""
+        t = trade_type.upper().strip()
+
+        if t in ("BUY", "B"):
+            return cls.STOCK_BUY
+        if t in ("SELL", "S"):
+            return cls.STOCK_SELL
+        if "BONUS" in t:
+            return cls.STOCK_BONUS
+        if "SPLIT" in t:
+            return cls.STOCK_SPLIT
+        if "IPO" in t:
+            return cls.STOCK_IPO
+        if "RIGHTS" in t:
+            return cls.STOCK_RIGHTS
+        if "DIVIDEND" in t:
+            return cls.STOCK_DIVIDEND
+
+        return cls.UNKNOWN
+
     @property
     def is_buy(self) -> bool:
         return self in (
@@ -59,6 +97,11 @@ class TransactionType(Enum):
             TransactionType.DIVIDEND_REINVEST,
             TransactionType.BONUS,
             TransactionType.STP_IN,
+            TransactionType.STOCK_BUY,
+            TransactionType.STOCK_BONUS,
+            TransactionType.STOCK_SPLIT,
+            TransactionType.STOCK_IPO,
+            TransactionType.STOCK_RIGHTS,
         )
 
     @property
@@ -67,6 +110,7 @@ class TransactionType(Enum):
             TransactionType.REDEMPTION,
             TransactionType.SWITCH_OUT,
             TransactionType.STP_OUT,
+            TransactionType.STOCK_SELL,
         )
 
     @property
@@ -75,5 +119,6 @@ class TransactionType(Enum):
             TransactionType.STAMP_DUTY,
             TransactionType.STT,
             TransactionType.DIVIDEND_PAYOUT,
+            TransactionType.STOCK_DIVIDEND,
             TransactionType.UNKNOWN,
         )

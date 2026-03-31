@@ -166,6 +166,7 @@ def parse_cams_excel(file_path: str) -> pd.DataFrame:
             "nav": abs(nav),
             "units": abs(units),
             "cumulative_units": round(cumulative[key], 3),
+            "asset_type": "mutual_fund",
         })
 
     if not transactions:
@@ -181,5 +182,5 @@ def _empty_df() -> pd.DataFrame:
     return pd.DataFrame(columns=[
         "date", "folio", "fund_name", "isin", "transaction_type",
         "is_buy", "is_sell", "description", "amount", "nav",
-        "units", "cumulative_units"
+        "units", "cumulative_units", "asset_type"
     ])

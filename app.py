@@ -1,8 +1,11 @@
 """
-CAMS Tax Analyzer — Streamlit App
+TLH Analyzer — Streamlit App
 
-Parse CAMS CAS PDFs, calculate FIFO-based capital gains,
-simulate tax harvesting, and reveal avg price discrepancies.
+Parse CAMS/KFin statements, broker tradebooks (Zerodha, Groww, Upstox, etc.),
+calculate FIFO-based capital gains, simulate tax harvesting,
+and reveal avg price discrepancies.
+
+Supports uploading multiple files — auto-detects format or manual override.
 """
 
 import streamlit as st
@@ -13,8 +16,7 @@ import os
 # Add project root to path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from parser.cams_parser import parse_cams_pdf
-from parser.excel_parser import parse_cams_excel
+from parser.unified_parser import parse_file, auto_detect_parser, PARSERS
 from engine.fifo_engine import process_transactions
 from ui.dashboard import render_dashboard
 from ui.transactions_view import render_transactions_view
@@ -24,102 +26,170 @@ from ui.avg_price_view import render_avg_price_view
 
 # --- Page Config ---
 st.set_page_config(
-    page_title="CAMS Tax Analyzer",
+    page_title="TLH Analyzer",
     page_icon="📊",
     layout="wide",
     initial_sidebar_state="expanded",
 )
 
+# Parser options for dropdown (Auto-detect first, then alphabetical)
+PARSER_OPTIONS = ["Auto-detect"] + [v for k, v in PARSERS.items() if k != "auto"]
+PARSER_KEY_MAP = {"Auto-detect": "auto"}
+PARSER_KEY_MAP.update({v: k for k, v in PARSERS.items() if k != "auto"})
+
 # --- Sidebar ---
-st.sidebar.title("📊 CAMS Tax Analyzer")
+st.sidebar.title("📊 TLH Analyzer")
 st.sidebar.markdown("---")
 
-# File Upload (PDF or Excel)
-uploaded_file = st.sidebar.file_uploader(
-    "Upload CAMS Statement",
-    type=["pdf", "xls", "xlsx"],
-    help="Upload CAMS PDF or Excel file from mycamsonline.com",
+# --- Multi-file Upload ---
+st.sidebar.markdown("### Upload Files")
+st.sidebar.caption("Upload one or more files — any mix of MF statements and stock tradebooks")
+
+uploaded_files = st.sidebar.file_uploader(
+    "Upload Statements / Tradebooks",
+    type=["pdf", "csv", "xls", "xlsx"],
+    accept_multiple_files=True,
+    help="CAMS/KFin PDFs or Excel, broker tradebook CSVs (Zerodha, Groww, Upstox, Angel One, etc.)",
 )
 
-# Show password field only for PDFs
-password = None
-if uploaded_file and uploaded_file.name.lower().endswith(".pdf"):
-    password = st.sidebar.text_input(
-        "PDF Password",
-        type="password",
-        help="Usually PAN + DOB (DDMMYYYY), e.g., ABCDE1234F01011990",
-    )
+# Per-file settings
+file_configs = []
+if uploaded_files:
+    st.sidebar.markdown("---")
+    st.sidebar.markdown("### File Settings")
+
+    for i, uf in enumerate(uploaded_files):
+        with st.sidebar.expander(f"📄 {uf.name}", expanded=(len(uploaded_files) == 1)):
+            parser_choice = st.selectbox(
+                "Parser",
+                PARSER_OPTIONS,
+                index=0,
+                key=f"parser_{i}",
+                help="Auto-detect usually works. Override if needed.",
+            )
+            parser_key = PARSER_KEY_MAP[parser_choice]
+
+            password = None
+            ext = os.path.splitext(uf.name)[1].lower()
+            if ext == ".pdf":
+                password = st.text_input(
+                    "PDF Password",
+                    type="password",
+                    key=f"pwd_{i}",
+                    help="PAN + DOB (DDMMYYYY), e.g., ABCDE1234F01011990",
+                )
+
+            file_configs.append({
+                "file": uf,
+                "parser_key": parser_key,
+                "password": password,
+            })
 
 st.sidebar.markdown("---")
 st.sidebar.markdown("""
-**How to get your CAMS data:**
-1. Go to [mycamsonline.com](https://www.camsonline.com/Investors/Statements/Consolidated-Account-Statement)
-2. Select "Detailed" statement
-3. Choose **PDF** or **Excel** format
-4. Download from email
-5. PDF password = PAN + DOB (DDMMYYYY)
+**Supported parsers:**
+- **CAMS** — PDF or Excel from mycamsonline.com
+- **KFin** — Excel from mfs.kfintech.com
+- **Upstox** — Tradebook (stocks + MF combined)
+- **Zerodha** — Tradebook CSV from Console
+- **Groww** — Transaction history CSV
+- **Angel One** — Trade book CSV
+- **Generic** — Any CSV with date, symbol, buy/sell, qty, price
 """)
 
 
-# --- Process PDF ---
-@st.cache_data(show_spinner="Parsing CAMS file...")
-def load_and_process(file_bytes, file_name, pwd):
-    """Parse PDF or Excel and return transactions DataFrame."""
+# --- Parse each file ---
+@st.cache_data(show_spinner=False)
+def parse_single_file(file_bytes, file_name, parser_key, password=None):
+    """Parse a single uploaded file using the unified parser."""
     import tempfile
 
     ext = os.path.splitext(file_name)[1].lower()
-    suffix = ext if ext else ".pdf"
+    suffix = ext if ext else ".csv"
 
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
         tmp.write(file_bytes)
         tmp_path = tmp.name
 
     try:
-        if suffix == ".pdf":
-            df = parse_cams_pdf(tmp_path, password=pwd if pwd else None)
-        elif suffix in (".xls", ".xlsx"):
-            df = parse_cams_excel(tmp_path)
-        else:
-            df = pd.DataFrame()
-        return df
+        detected = auto_detect_parser(tmp_path) if parser_key == "auto" else parser_key
+        df = parse_file(tmp_path, parser_key=parser_key, password=password)
+
+        # Ensure asset_type column
+        if not df.empty and "asset_type" not in df.columns:
+            df["asset_type"] = "mutual_fund"
+
+        return df, PARSERS.get(detected, detected)
     finally:
         os.unlink(tmp_path)
 
 
 # --- Main Content ---
-if uploaded_file is not None:
-    file_bytes = uploaded_file.read()
-    transactions_df = load_and_process(file_bytes, uploaded_file.name, password)
+if file_configs:
+    # Parse all files
+    all_dfs = []
+    parse_results = []
+    parse_errors = []
 
-    if transactions_df.empty:
-        file_ext = os.path.splitext(uploaded_file.name)[1].lower()
-        if file_ext == ".pdf":
-            st.error(
-                "❌ Could not parse any transactions from the PDF.\n\n"
-                "**Possible issues:**\n"
-                "- Wrong password (try PAN+DOB format: ABCDE1234F01011990)\n"
-                "- This may be a KFintech PDF (not CAMS)\n"
-                "- The PDF format may be unsupported\n\n"
-                "Try downloading a fresh 'Detailed' statement from mycamsonline.com"
+    progress = st.sidebar.progress(0, text="Parsing files...")
+    for i, cfg in enumerate(file_configs):
+        try:
+            file_bytes = cfg["file"].read()
+            df, detected_label = parse_single_file(
+                file_bytes, cfg["file"].name,
+                cfg["parser_key"], cfg["password"],
             )
-        else:
-            st.error(
-                "❌ Could not parse any transactions from the Excel file.\n\n"
-                "**Possible issues:**\n"
-                "- The file format may not match CAMS export format\n"
-                "- Expected columns: SCHEME_NAME, FOLIO_NUMBER, TRADE_DATE, "
-                "TRANSACTION_TYPE, AMOUNT, UNITS, PRICE\n\n"
-                "Try downloading a fresh statement from mycamsonline.com"
-            )
+            if not df.empty:
+                all_dfs.append(df)
+                parse_results.append(f"✅ **{cfg['file'].name}** → {detected_label} ({len(df)} txns)")
+            else:
+                parse_errors.append(f"⚠️ **{cfg['file'].name}**: No transactions found")
+        except Exception as e:
+            parse_errors.append(f"❌ **{cfg['file'].name}**: {str(e)}")
+        progress.progress((i + 1) / len(file_configs), text=f"Parsed {i+1}/{len(file_configs)}")
+
+    progress.empty()
+
+    # Show parse results
+    for r in parse_results:
+        st.sidebar.success(r)
+    for err in parse_errors:
+        st.sidebar.warning(err)
+
+    if not all_dfs:
+        st.error(
+            "❌ Could not parse any transactions from the uploaded files.\n\n"
+            "**Tips:**\n"
+            "- Try selecting the correct parser instead of Auto-detect\n"
+            "- For CAMS PDFs, verify the password (PAN+DOB)\n"
+            "- Check that the file is a supported format"
+        )
         st.stop()
+
+    # Combine all DataFrames
+    transactions_df = pd.concat(all_dfs, ignore_index=True)
+    transactions_df["date"] = pd.to_datetime(transactions_df["date"])
+    transactions_df = transactions_df.sort_values("date").reset_index(drop=True)
 
     # Run FIFO engine
     engine = process_transactions(transactions_df)
 
-    # Show success
+    # Summary
     n_txns = len(transactions_df)
-    n_funds = transactions_df["fund_name"].nunique()
-    st.sidebar.success(f"✅ Parsed {n_txns} transactions across {n_funds} funds")
+    has_asset_type = "asset_type" in transactions_df.columns
+    n_mf = len(transactions_df[transactions_df["asset_type"] == "mutual_fund"]) if has_asset_type else n_txns
+    n_stock = len(transactions_df[transactions_df["asset_type"] == "stock"]) if has_asset_type else 0
+
+    parts = []
+    if n_mf > 0:
+        n_funds = transactions_df[transactions_df["asset_type"] == "mutual_fund"]["fund_name"].nunique() if has_asset_type else transactions_df["fund_name"].nunique()
+        parts.append(f"{n_funds} mutual funds")
+    if n_stock > 0:
+        n_stocks = transactions_df[transactions_df["asset_type"] == "stock"]["fund_name"].nunique()
+        parts.append(f"{n_stocks} stocks")
+
+    st.sidebar.markdown("---")
+    st.sidebar.info(f"**Total:** {n_txns} transactions — {', '.join(parts)}")
 
     # --- Tab Navigation ---
     tab1, tab2, tab3, tab4, tab5 = st.tabs([
@@ -147,7 +217,7 @@ if uploaded_file is not None:
 
 else:
     # Landing page
-    st.title("📊 CAMS Tax Analyzer")
+    st.title("📊 TLH Analyzer")
     st.markdown("### Know Your Real Tax — Not What Your App Shows")
 
     st.markdown("""
@@ -157,22 +227,39 @@ else:
 
     | Feature | Description |
     |---|---|
-    | 📄 **Parse CAMS PDF/Excel** | Upload your Consolidated Account Statement (PDF or XLS/XLSX) |
-    | 📊 **FIFO Tax Report** | Year-by-year LTCG + STCG using actual tax rules |
+    | 📄 **Parse Statements** | CAMS, KFin, Upstox, Zerodha, Groww, Angel One — auto-detected |
+    | 📊 **FIFO Tax Report** | Year-by-year LTCG + STCG using actual Indian tax rules |
     | 🌾 **Harvest Simulation** | See how much tax you could have saved |
     | ⚖️ **Avg Price Gap** | Your app lies — see the FIFO vs Average cost difference |
 
     ---
 
-    **Why does this matter?**
-
-    Your broker app (Groww, Zerodha, Kuvera) shows **average cost** for P&L.
-    But Indian tax law uses **FIFO** — and the gap can mean a surprise tax bill
-    of ₹10,000–₹50,000+ at ITR time.
-
-    This tool parses your actual CAMS data and gives you the truth.
+    **Upload multiple files at once:**
+    - Combine stock tradebooks from different years / brokers
+    - Mix mutual fund statements (CAMS + KFin) with stock tradebooks
+    - Parser is auto-detected — or override per file
 
     ---
 
-    👈 **Upload your CAMS PDF or Excel file in the sidebar to get started.**
+    | Parser | Format | Covers |
+    |---|---|---|
+    | **CAMS** | PDF, XLS | HDFC MF, SBI MF, Mirae, Axis, ICICI Pru, etc. |
+    | **KFin** | XLS | SBI MF, UTI, Franklin, Kotak, Tata, PPFAS, etc. |
+    | **Upstox** | XLSX | Stocks + Mutual Funds (combined tradebook) |
+    | **Zerodha** | CSV | Stock tradebook from Console |
+    | **Groww** | CSV | Stock transaction history |
+    | **Angel One** | CSV | Stock trade book |
+    | **Generic** | CSV | Any tradebook with date, symbol, buy/sell, qty, price |
+
+    ---
+
+    **Why does this matter?**
+
+    Your broker app shows **average cost** for P&L.
+    But Indian tax law uses **FIFO** — and the gap can mean
+    a surprise tax bill of ₹10,000–₹50,000+ at ITR time.
+
+    ---
+
+    👈 **Upload your files in the sidebar to get started.**
     """)

@@ -13,7 +13,7 @@ from copy import deepcopy
 import pandas as pd
 
 from utils.date_utils import get_financial_year, is_ltcg_equity
-from utils.fund_classifier import classify_fund
+from utils.fund_classifier import classify_fund, classify_asset
 from engine.tax_rules import calculate_tax
 
 
@@ -82,7 +82,8 @@ class FIFOEngine:
         self.lots[key].sort(key=lambda l: l.buy_date)
 
     def process_sell(self, sell_date, fund_name: str, folio: str,
-                     sell_nav: float, units_to_sell: float) -> List[CapitalGain]:
+                     sell_nav: float, units_to_sell: float,
+                     asset_type: str = "mutual_fund") -> List[CapitalGain]:
         """
         Process a sell/redemption using FIFO.
         Returns list of CapitalGain records for this transaction.
@@ -94,7 +95,7 @@ class FIFOEngine:
         lots = self.lots.get(key, [])
         gains = []
         remaining = round(units_to_sell, 3)
-        fund_type = classify_fund(fund_name)
+        fund_type = classify_asset(fund_name, asset_type)
         fy = get_financial_year(sell_date)
 
         for lot in lots:
@@ -250,10 +251,17 @@ def process_transactions(df: pd.DataFrame) -> FIFOEngine:
     """
     engine = FIFOEngine()
 
+    # Ensure asset_type column exists (backward compatibility)
+    if "asset_type" not in df.columns:
+        df = df.copy()
+        df["asset_type"] = "mutual_fund"
+
     for _, row in df.iterrows():
         txn_date = row["date"]
         if isinstance(txn_date, pd.Timestamp):
             txn_date = txn_date.date()
+
+        asset_type = row.get("asset_type", "mutual_fund")
 
         if row["is_buy"]:
             engine.add_buy(
@@ -271,6 +279,7 @@ def process_transactions(df: pd.DataFrame) -> FIFOEngine:
                 folio=row["folio"],
                 sell_nav=row["nav"],
                 units_to_sell=row["units"],
+                asset_type=asset_type,
             )
 
     return engine

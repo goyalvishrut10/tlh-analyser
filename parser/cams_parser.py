@@ -131,6 +131,7 @@ def parse_cams_pdf(pdf_path: str, password: Optional[str] = None) -> pd.DataFram
                         "nav": nav,
                         "units": abs(units),
                         "cumulative_units": balance,
+                        "asset_type": "mutual_fund",
                     })
             except (ValueError, IndexError):
                 pass  # Skip unparseable lines
@@ -181,6 +182,7 @@ def parse_cams_pdf(pdf_path: str, password: Optional[str] = None) -> pd.DataFram
                                 "nav": nav,
                                 "units": abs(units),
                                 "cumulative_units": balance,
+                                "asset_type": "mutual_fund",
                             })
                 except (ValueError, IndexError):
                     pass
@@ -191,7 +193,7 @@ def parse_cams_pdf(pdf_path: str, password: Optional[str] = None) -> pd.DataFram
         return pd.DataFrame(columns=[
             "date", "folio", "fund_name", "isin", "transaction_type",
             "is_buy", "is_sell", "description", "amount", "nav",
-            "units", "cumulative_units"
+            "units", "cumulative_units", "asset_type"
         ])
 
     df = pd.DataFrame(transactions)

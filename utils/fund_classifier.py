@@ -1,4 +1,4 @@
-"""Classify mutual fund as Equity or Debt based on fund name keywords."""
+"""Classify mutual funds and stocks for tax treatment."""
 
 EQUITY_KEYWORDS = [
     "NIFTY", "SENSEX", "MIDCAP", "SMALLCAP", "SMALL CAP", "MID CAP",
@@ -36,3 +36,13 @@ def classify_fund(fund_name: str) -> str:
 
     # Default to equity (most common in Indian MF portfolios)
     return "equity"
+
+
+def classify_asset(name: str, asset_type: str = "mutual_fund") -> str:
+    """
+    Return 'equity' or 'debt' based on asset type and name.
+    Stocks are always equity. Mutual funds use keyword classification.
+    """
+    if asset_type == "stock":
+        return "equity"
+    return classify_fund(name)
